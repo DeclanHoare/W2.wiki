@@ -1,0 +1,7 @@
+`Formatter` has a few members.
+
+`SerializationBinder Binder` - ???
+`StreamingContext Context` - The "State" member of this determines what serialisation source/destination contexts are allowed.  The meaning of the "Context" member of this probably changes based on the value of "State".
+`ISurrogateSelector SurrogateSelector` - This lets us get an `ISerializationSurrogate` for a type which itself lets us get `SerializationInfo` for an instance of the type.  This is a dictionary of strings to primitive types which we can store and recover however we like to re-instantiate the object.
+
+Where do the values for these members come from?  Do we have to get them ourselves?  experiment
