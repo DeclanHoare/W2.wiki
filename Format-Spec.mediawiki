@@ -16,7 +16,7 @@ This allows boolean data to be stored as compactly as possible while only requir
 
 <code>bool</code> is stored in the bit field described above.
 
-<code>byte</code>, <code>short</code>, <code>ushort</code>, <code>int</code>, <code>uint</code>, <code>long<code/>, <code>ulong</code> are written as little endian, twos' complement (where applicable), in their actual width.
+<code>byte</code>, <code>short</code>, <code>ushort</code>, <code>int</code>, <code>uint</code>, <code>long</code>, <code>ulong</code> are written as little endian, twos' complement (where applicable), in their actual width.
 
 Duplicate references are stored as <code>ulong</code>s (with metadata to remember it's a reference at read time).  Each reference object that is serialised or deserialised for the first time is remembered and associated with a number, taken and increased when read begins, starting at 1.  This includes reference types used in W2 metadata.  Null references are stored like duplicates but with a value of 0.
 
