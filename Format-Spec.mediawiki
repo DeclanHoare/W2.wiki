@@ -1,0 +1,31 @@
+= Format Spec =
+
+WIP.
+
+== Bit field ==
+
+There is a global bit field that spans a call to <code>Serialize(Stream, object)</code>.  All booleans, both as members of serialised objects and for W2's internal state, will be placed in the bit field.
+
+On serialisation, when the formatter adds the first bit to the bit field, buffering begins on further writes to the stream.  Once 8 booleans have been added or the call to <code>Serialize(Stream, object)</code> ends, the collected booleans are written packed into 1 byte (least significant is earliest), followed by the buffer contents.  Afterwards, the state resets, and writes resume going directly to the stream until another bit is added to the bit field.
+
+On deserialisation, when the formatter needs to read the first boolean, it reads a byte from the stream and takes the value of the least significant bit.  The next 7 boolean reads take the values of increasingly significant bits from the previously read byte, and then the state resets.
+
+This allows boolean data to be stored as compactly as possible while only requiring 1 byte at a time to be remembered for backtracking at load time.
+
+== Primitive Storage ==
+
+<code>bool</code> is stored in the bit field described above.
+
+<code>byte</code>, <code>short</code>, <code>ushort</code>, <code>int</code>, <code>uint</code>, <code>long<code>, <code>ulong</code> are written as little endian, twos' complement (where applicable), in their actual width.
+
+Duplicate references are stored as <code>ulong</code>s (with metadata to remember it's a reference at read time).  Each reference object that is serialised or deserialised for the first time is remembered and associated with a number, taken and increased when read begins, starting at 1.  This includes reference types used in W2 metadata.  Null references are stored like duplicates but with a value of 0.
+
+<code>string</code> is stored in UTF-8 encoding, prefixed by <code>int</code> byte length.
+
+== SerializationInfo Processing ==
+
+...
+
+= Style Notes =
+
+Use the American 'serialize' and related words throughout source code, rather than the English 'serialise'.  It's nicer to be consistent with the .NET standard.
