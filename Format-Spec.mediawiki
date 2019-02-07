@@ -1,5 +1,3 @@
-= Format Spec =
-
 WIP.
 
 == Bit field ==
@@ -18,14 +16,10 @@ This allows boolean data to be stored as compactly as possible while only requir
 
 <code>byte</code>, <code>short</code>, <code>ushort</code>, <code>int</code>, <code>uint</code>, <code>long</code>, <code>ulong</code> are written as little endian, twos' complement (where applicable), in their actual width.
 
-Duplicate references are stored as <code>ulong</code>s (with metadata to remember it's a reference at read time).  Each reference object that is serialised or deserialised for the first time is remembered and associated with a number, taken and increased when read begins, starting at 1.  This includes reference types used in W2 metadata.  Null references are stored like duplicates but with a value of 0.
+Duplicate references are stored like <code>int</code>s (with metadata to remember it's a reference at read time).  Each reference object that is serialised or deserialised for the first time is remembered and associated with a number, taken and increased when read begins, starting at 1.  This includes reference types used in W2 metadata.  Null references are stored like duplicates but with a value of 0.
 
 <code>string</code> is stored in UTF-8 encoding, prefixed by <code>int</code> byte length.
 
 == SerializationInfo Processing ==
 
 ...
-
-= Style Notes =
-
-Use the American 'serialize' and related words throughout source code, rather than the English 'serialise'.  It's nicer to be consistent with the .NET standard.
