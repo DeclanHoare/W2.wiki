@@ -1,0 +1,347 @@
+This book I got a while ago (''CLR via C#'') has a whole chapter dedicated to serialization in the CLR. It seemed pretty full of stuff, so I decided to summarize the chapter on this page.
+
+=== Controlling Serialization and Deserialization ===
+
+When the <code>System.SerializableAttribute</code> is applied to a type, all fields: public, private, or protected are serialized. However, a type author may want more control over what gets serialized in their type. .NET provides many facilities for serialization of objects to be controlled and fine tuned.
+
+Objects can contain fields marked with <code>System.Runtime.Serialization.NonSerialized</code> that are ignored by the formatter. This is useful for things like handles to objects that would become invalid (like a Windows kernel object) when deserialized, or to set transient state.
+
+For transient state that is <code>NonSerialized</code>, you need to coordinate with formatters in order to set it again. For example:
+
+```cs
+[Serializable]
+public class Circle
+{
+    private double _radius;
+    
+    [NonSerialized]
+    private double _area;
+    
+    public Circle(Double radius)
+    {
+        _radius = radius;
+        _area = MathPI * _radius * _radius;
+    }
+    
+    [OnDeserialized]
+    void OnDeserialized(StreamingContext context)
+    {
+        _area = MathPI * _radius * _radius;
+    }
+}
+```
+The method marked with <code>System.Runtime.Serialization.OnDeserializedAttribute</code> will be called by the formatter after it finishes deserializing the object. This is the ‘constructor’ for a freshly deserialized object.
+
+<blockquote>NOTE: This can be alternatively implemented through <code>System.Runtime.Serialization.IDeserializationCallback.OnDeserialization</code>, but using the attribute is preferred.
+</blockquote>
+There are a few friends of this attribute, like <code>OnSerializingAttribute</code>, <code>OnSerializedAttribute</code> and <code>OnDeserializingAttibute</code>. Watching our order in raising these methods are important. First, <code>OnSerializing</code> methods are invoked across the entire graph. The object is serialized, then <code>OnSerialized</code> is called across the entire graph. The same principles apply to deserialization.
+
+The methods are invoked in the reverse order of which they are found while traversing the object graph. This is important, for example, for a type like <code>Dictionary</code>, which internally uses a hash table to maintain its set of items. All of the objects it contains will first be completely (meaning having all of its custom-defined behavior invoked) deserialized ''before'' the actual <code>Dictionary</code> object has its custom-defined behavior invoked. Since its children were finished deserializing before the <code>Dictionary</code> was, it can be that sure all of its objects are finished deserializing and can reliably calculate hash codes for each one.
+
+If the formatter finds that the stream it is deserializing does not contain data for all the fields of the type it is attempting to deserialize to, it will fail to deserialize. <code>System.Runtime.Serialization.OptionalFieldAttribute</code> can be used to bypass this; any fields marked with this will not be a dependency on correctly deserializing a stream.
+
+=== How Formatters Serialize and Deserialize By Default ===
+
+===== Serialization =====
+
+# The formatter calls a helper function on the type <code>System.Runtime.Serialization.FormatterServices</code>: <blockquote> <code>public static MemberInfo[] GetSerializableMembers(Type type, StreamingContext context)</code> </blockquote>
+
+This gets the actual fields that need to be serialized.
+
+<ol start="2" style="list-style-type: decimal;">
+<li>The formatter passes those <code>MemberInfo</code>s to another helper function: <blockquote> <code>public static Object[] GetObjectData(Object obj, MemberInfo[] members)</code></blockquote></li></ol>
+
+This returns all the objects that make up the object graph (are getting serialized) in the same order as the aforementioned array of <code>MemberInfo</code>.
+
+<ol start="3" style="list-style-type: decimal;">
+<li><p>The formatter writes the assembly’s identity and the type’s full name to the stream.</p></li>
+<li><p>The formatter enumerates over the members in the two arrays in parallel (together) and write each member’s name and value to the stream, repeating the process.</p></li></ol>
+
+===== Deserialization =====
+
+# The formatter reads the assembly’s identity and full type name from the stream, loads if necessary, and calls a helper method: <blockquote> <code>public static Type GetTypeFromAssembly(Assembly assem, String name)</code></blockquote>
+# The formatter zero-allocates a new instance of the type by calling this method: <blockquote> <code>public static Object GetUninitializedObject(Type type)</code> </blockquote>
+
+No constructors are called and all fields are set to 0.
+
+<ol start="3" style="list-style-type: decimal;">
+<li><p>The formatter gets the array of <code>MemberInfo</code> as before.</p></li>
+<li><p>The formatter deserializes the objects and adds them to an array of <code>Object</code> from the stream in the same order as the array of <code>MemberInfo</code>.</p></li>
+<li><p>The formatter calls a helper function to populate the fields of the object: <blockquote> <code>public static Object PopulateObjectMembers(Object obj, MemberInfo[] members, Object[] data)</code></blockquote></p></li></ol>
+
+It then repeats this until it is finished deserializing.
+
+Formatters respect inheritance, even within the subsystem of formatter related types.
+
+=== Controlling the Serialized/Deserialized Data ===
+
+Using the attributes mentioned earlier may not give you 100% of the control you need. In addition, in cases where the default behavior (reflection) of the formatters is too slow, you can take control of those using <code>System.Runtime.Serialization.ISerializable</code>. If the formatter detects an object is <code>ISerializable</code> it will not reflect over the attributes and instead constructs a new <code>System.Runtime.Serialization.SerializationInfo</code> to get the actual serialized values.
+
+The formatter passes the <code>Type</code> and an <code>IFormatterConverter</code> to the constructor of this object. Then the formatter calls <code>ISerializable.GetObjectData(SerializationInfo info, StreamingContext context)</code> with this newly constructed object. Here it will get back the actual data needed to serialize; the information is being provided to the formatter rather than obtained by it (via reflection).
+
+The formatter is responsible for creating the <code>IFormatterConverter</code>. The Microsoft-built formatters all construct a default-implemented <code>System.Runtime.Serialization.FormatterConverter.</code> Microsoft does not let you change this. (should we?)
+
+Types that implement <code>ISerializable</code> will most likely need to implement a custom constructor that the formatter can call to correctly reconstruct it on deserialization.
+
+Sample implementation of some of these concepts from .NET Framework:
+
+```cs
+[Serializable]
+public class Dictionary<TKey, TValue> : ISerializable, IDeserializationCallback
+{
+    // Private fields not shown, but they would go here
+    Serializationinfo info;
+    
+    // !!! This is that special constructor that controls deserialization
+    [SecurityPermission(SecurityAction.Demand, SerializationFormatter = true)] // In .NET Framework, protect against random joes calling this and potentially creating security issues
+    protected Dictionary(SerializationInfo info, StreamingContext context)
+    {
+        this.info = info;
+    }
+    
+    [SecurityCritical]
+    public void GetObjectData(SerializationInfo info, StreamingContext context)
+    {
+        info.AddValue("Version", this.version);
+        info.AddValue("Comparer", this.comparer, typeof(IEqualityComparer<TKey>));
+        info.AddValue("HashSize", this.buckets?.Length ?? 0); 
+        if (buckets != null)
+        {
+            var kvps = new KeyValuePair<TKey, TValue>[this.Count];
+            this.CopyTo(array, 0);
+            info.AddValue("KeyValuePairs", array, typeof(KeyValuePair<TKey, TValue>[]));
+        }
+    }
+    
+    // Method called after all key/value objects have been deserialized
+    void IDeserializationCallBack.OnDeserialization(Object sender)
+    {
+        if (info == null) return; // Never was set, return
+        
+        Int32 num = info.GetInt32("Version");
+        Int32 num2 = info.GetInt32("HashSize");
+        comparer = (IEqualityComparer<TKey>) info.GetValue("Comparer", typeof(IEqualityComparer<TKey>));
+        
+        if (num2 != 0)
+        {
+            buckets = new Int32[num2]
+            for (var i = 0; i < buckets.Length; i++) buckets[i] = -1;
+            this.entries = new Entry<TKey, TValue>[num2];
+            this.freeList = -1;
+            
+            var pairArray = (KeyValuePair<TKey, TValue>[]) info.GetValue("KeyValuePairs", typeof(KeyValuePair<TKey, TValue>));
+            if (pairArray == null) throw;
+            for (var j = 0; j < pairArray.Length; j++)
+            {
+                if (pairArray[j].Key == null) throw;
+                this.Insert(pairArray[j].Key, pairArray[j].Value, true);
+            }
+        }
+        else 
+        {
+            buckets = null;
+        }
+        
+        version = num;
+        info = null;
+    }
+}
+```
+On deserialization, the formatter will allocate the memory for the object via <code>FormatterServices.GetUninitializedObject</code>. Then, if the type is <code>ISerializable</code>, the formatter will try to call the special constructor I mentioned earlier. That constructor can use the <code>SerializationInfo</code> to retrieve the data and set the fields on the type.
+
+The <code>IFormatterConverter</code> does conversions of types when they are added to a <code>SerializationInfo</code> and upon deserialization if there is a type mismatch. The default Microsoft implementation calls the static methods on <code>System.Convert</code> for converting between some primitive types. It also attempts to use <code>Convert.ChangeType</code>, which will try and find <code>IConvertible</code> implementation it can use to convert. It’s important to use the correct <code>SerializationInfo.AddValue</code> overload in order to avoid the overhead of invoking the converter unnecessarily.
+
+==== Defining a Type that Implements <code>ISerializable</code> When the Base Type Doesn’t Implement This Interface ====
+
+Sample example code from the book:
+
+```cs
+[Serializable]
+class Base
+{
+    protected String name = "Jeff";
+    public Base() { /* Make the type instantiable */ }
+}
+
+[Serializable]
+sealed class Derived : Base, ISerializable
+{
+    DateTime date = DateTime.Now;
+    public Derived() { /* Make the type instantiable */ }
+
+    [SecurityPermission(SecurityAction.Demand, SerializationFormatter = true)]
+    Derived(SerializationInfo info, StreamingContext context)
+    {
+        var baseType = typeof(Derived).BaseType;
+        MemberInfo[] members = FormatterServices.GetSerializableMembers(baseType, context);
+        
+        // Deserialize the base class fields form the info object
+        for (var i = 0; i < members.Length; i++)
+        {
+            // Get the field and set it to the deserialized value
+            var fi = (FieldInfo) members[i];
+            fi.SetValue(this, info.GetValue($"{baseType.FullName}+{fi.Name}", fi.FieldType));
+        }
+    
+        date = info.GetDateTime("Date");
+    }
+    
+    [SecurityPermission(SecurityAction.Demand, SerializationFormatter = true)]
+    public void GetObjectData(SerializationInfo info, StreamingContext context)
+    {
+        info.AddValue("Date", date);
+        
+        var baseType = typeof(Derived).BaseType;
+        MemberInfo[] members = FormatterServices.GetSerializableMembers(baseType, context);
+        
+        // Serialize the base class fields from the info object
+        for (var i = 0; i < members.Length; i++)
+        {
+            info.AddValue($"{baseType.FullName}+{fi.Name}", ((FieldInfo) members[i]).GetValue(this));
+        }
+    }
+}
+```
+Since both types effectively have declared a field called <code>name</code>, we have to disambiguate them.
+
+=== Streaming Contexts ===
+
+An object may be serialized and intended to be transported to various location - another place in the process, a file on disk, or even to another computer. Objects may want to serialize/deserialize different information, depending on where it is being serialized/deserialized to/from. For example, if an object wraps a handle to a Windows semaphore, it might just serialize the value of the handle if it knows it’s going to another place in the same process (like another <code>AppDomain</code>). Or, if it’s being sent to another process, it may serialize the string name of the semaphore, as the handle would be invalid in the other process. And if it’s being sent to another computer, it may raise an exception, since that semaphore would not be there on the other machine.
+
+The <code>System.Runtime.Serialization.StreamingContext</code> type has properties that define the source/destination of the object being formatted (<code>System.Runtime.Serialization.StreamingContextStates State</code>) and a reference to an object containing any user-desired context information (<code>Object Context</code>). Formatters define a <code>StreamingContext Context</code> property you can use to set this context for the formatter. By default the state is <code>All</code> and the context object is null.
+
+Example code utilizing streaming contexts:
+
+```cs
+static Object DeepClone(Object original)
+{
+    // Construct a temporary stream
+    using var stream = new MemoryStream();
+    
+    // The formatter does all of the hard work
+    var formatter = new BinaryFormatter()
+    {
+        // Set the streaming context to 'clone' so objects know that the object is going to be cloned into the same process
+        Context = new StreamingContext(StreamingContextStates.Clone);
+    }
+    
+    // Serialize the graph 
+    formatter.Serialize(stream, original);
+    
+    // Reset the stream back to the beginning
+    stream.Position = 0;
+    
+    // Deserialize the graph we just serialized, making a new object
+    return formatter.Deserialize(stream);
+}
+```
+=== Serializing a Type As a Different Type and Deserializing an Object as a Different Object ===
+
+Some types are special and need to hide their actual implementation to the formatters in order to get special functionality. For example, singletons should only have one instance of their type per <code>AppDomain</code>. Deserializing an instance of <code>System.DBNull</code> should not create a new instance of DBNull - instead it should return the existing instance of <code>DBNull</code>. And when objects are being remoted, they might get serialized normally in the server <code>AppDomain</code>, but they will be deserialized on the client side as a proxy ‘stub’ which delegates calls back to the source object. In these cases, the type of the output that the formatter produces is different from what it was inputted.
+
+Sample code from the book showing a serializable singleton implementation:
+
+```cs
+[Serializable]
+public sealed class MySingleton : ISerializable
+{
+    static readonly Lazy<MySingleton> obj = new Lazy<MySingleton>();
+
+    public static MySingleton Instance => obj.Value;
+
+    public String Name { get; } = "Jeff";
+    public DateTime Time { get; } = DateTime.Now;
+
+    MySingleton() { }
+
+    // Method called when serializing
+    [SecurityPermission(SecurityAction.Demand, SerializationFormatter = true)]
+    void ISerializable.GetObjectData(SerializationInfo info, StreamingContext context)
+    {
+        info.SetType(typeof(MySingletonSerializationHelper));
+        // No other values need to be aded
+    }
+
+
+    [Serializable]
+    private sealed class MySingletonSerializationHelper : IObjectReference
+    {
+        // Method is called after this object (which has no fields) is deserialized
+        public Object GetRealObject(StreamingContext context)
+        {
+            return Singleton.Instance;
+        }
+    }
+}
+```
+Even when deserialized, this type will only have one instance per <code>AppDomain</code>. When the formatter is serializing, it detects that <code>MySingleton</code> is <code>ISerializable</code> and uses that implementation. However, the implementation is actually telling the formatter to serialize a <code>MySingletonSerializationHelper</code> instead of a <code>MySingleton</code>.
+
+When it’s deserializing, it sees a <code>SingletonSerializationHelper</code> was written to the stream. After constructing the object, it sees that it is an <code>IObjectReference</code> and calls its <code>GetRealObject</code> implementation. In this case, it’s returning the already existing singleton instance.
+
+Since the deserializer never explicitly creates a new instance of <code>MySingleton</code>, even though the type implements ISerializable, the special constructor is not needed.
+
+=== Serialization Surrogates ===
+
+Up until now, all the examples have shown how types can alter their serialization from within their own implementation. Surrogates allow external code to alter an object’s serialization. This can, for example, allow types that were previously not serializable to be serialized, or project one version of a type into a different version.
+
+The following surrogate will serialize <code>DateTime</code> objects to a UTC string and deserialize those objects to a <code>DateTime</code> object in the local time zone.
+
+```cs
+sealed class UniversalToLocalTimeSerializationSurrogate : ISerializationSurrogate
+{
+    public void GetObjectData(Object obj, SerializationInfo info, StreamingContext context)
+    {
+        // Convert the DateTime from local to UTC
+        info.AddValue("Date", (obj as DateTime).ToUniversalTime().ToString("u"));
+    }
+    
+    public Object SetObjectData(Object obj, SerializationInfo info, StreamingContext, ISurrogateSelector selector
+    {
+        // Convert the DateTime from UTC to local
+        return DateTime.ParseExact(info.GetString("Date"), "u", null).ToLocalTime();
+    }
+}
+```
+The <code>Object</code> passed to <code>SetObjectData</code> is a blank uninitialized object of the type the Surrogate is configured for. You can either set properties on this object and return <code>null</code>, or return a different object to the formatter.
+
+To register a surrogate selector in a formatter:
+
+```cs
+var ss = new SurrogateSelector();
+ss.AddSurrogate(typeof(DateTime), formatter.Context, new UniversalToLocalTimeSerializationSurrogate()); 
+// Pretend there's an existing formatter to get the Context from
+```
+Now, when a <code>DateTime</code> is serialized in this formatter, the formatter will find the surrogate and will save the via a UTC string.
+
+==== Chains ====
+
+Multiple surrogate selectors can be chained together. This could be used, for example, to group together surrogates that can convert from ‘Version 1’ of a library to ‘Version 2’. Each surrogate selector acts as a node in a linked list. You can call <code>ISurrogateSelector.ChainSelector(ISurrogateSelector selector)</code> to add the next surrogate selector to the list. The formatter will then traverse the list of surrogates.
+
+=== Overriding the Assembly and/or Type When Deserializing an Object ===
+
+The <code>System.Runtime.SerializationBinder</code> type lets you create bindings between different types in a way where serialization surrogates may fall short. The serialization binder is what transforms between type data written to the serialized stream and a <code>Type</code> object the formatter can use. Here is a sample implementation of <code>SerializationBinder</code> that binds from type <code>Ver1</code> to type `Ver2’.
+
+```cs
+sealed class Ver1ToVer2SerializationBinder : SerializationBinder
+{
+    public override Type BindToType(String assemblyName, String typeName)
+    {
+        // Calculate the AssemblyName that defined Ver1
+        AssemblyName ver1 = Assembly.GetExecutingAssembly.GetName();
+        ver1.Version = new Version(1, 0, 0, 0);
+        
+        // See if we actually need to use a custom binding
+        if (assemblyName == ver1.ToString() && typeName == "Ver1")
+        {
+            return typeof(Ver2); // Use Ver2 instead of Ver1!
+        }
+        
+        // Since we don't need to use a custom binding, just get the type it's asking for
+        return Type.GetType($"{typeName}, {assemblyName}");
+    }
+}
+```
+Set the <code>Binder</code> property on a formatter to an instance of <code>Ver1ToVer2SerializationBinder</code> and, upon deserialization, it will use this custom binder to get the <code>Type</code> and deserialize the <code>Ver1</code> object to a <code>Ver2</code>.
+
+<blockquote>NOTE: You can also do the inverse of the example and bind a <code>Type</code> to a string representing the assembly name and type name. If you override this method: <br> <code>public virtual void BindToName(Type serializedType, out String assemblyName, out String typeName)</code> <br> You can make a custom binding during serialization and serialize a type with a different identity. Returning <code>null</code> from any of these out parameters restores the default behavior.
+</blockquote>
