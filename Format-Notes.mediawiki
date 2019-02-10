@@ -1,0 +1,31 @@
+WIP
+
+== Bit field ==
+
+There is a global bit field that spans a call to <code>Serialize(Stream, object)</code>.  All booleans, both as members of serialised objects and for W2's internal state, will be placed in the bit field.
+
+On serialisation, when the formatter adds the first bit to the bit field, buffering begins on further writes to the stream.  Once 32 booleans have been added or the call to <code>Serialize(Stream, object)</code> ends, the collected booleans are written packed into 1 word (least significant is earliest), followed by the buffer contents.  Afterwards, the state resets, and writes resume going directly to the stream until another bit is added to the bit field.
+
+On deserialisation, when the formatter needs to read the first boolean, it reads a word from the stream and takes the value of the least significant bit.  The next 31 boolean reads take the values of increasingly significant bits from the previously read byte, and then the state resets.
+
+This allows boolean data to be stored as compactly as possible while only requiring 1 word at a time to be remembered for backtracking at load time.
+
+== Primitive Storage ==
+
+<code>bool</code> is stored in the bit field described above.
+
+<code>byte</code>, <code>short</code>, <code>ushort</code>, <code>int</code>, <code>uint</code>, <code>long</code>, <code>ulong</code> are written as little endian, twos' complement (where applicable), in their actual width.
+
+Duplicate references are stored like <code>int</code>s (with metadata to remember it's a reference at read time).  Each reference object that is serialised or deserialised for the first time is remembered and associated with a number, taken and increased when read begins, starting at 0.  This includes reference types used in W2 metadata.  Negative values are special.  The null reference is -1.
+
+<code>string</code> is stored in UTF-8 encoding, prefixed by <code>int</code> byte length.
+
+== <code>SerializationInfo</code> Processing ==
+
+<code>SerializationInfo</code> is stored as four vectors: keys, type presence, types, values.  At least the first three are interned so they only need to be stored once - this might be a waste of time for values.  Keys is the sorted array of string keys in the <code>SerializationInfo</code>.  Type presence is a bool array determining which of these keys has type information stored in the types array.  If no type is stored, then it should be taken from a member of the serialised object with a name equal to the key.  (It could be worth storing a couple top-level booleans to allow for an all-true or all-false bool array, and the type vector could also get its length from the key array in the case of the all-true array.)  The types vector is a Type array determining the type of each key's value.  The values vector is in the same order as the keys vector and is typed as described previously.
+
+There might be more space savings for non-optional members of objects with no known surrogate - the key and type can probably be inferred in this situation, needs investigation.
+
+=== <code>EternalStructureAttribute</code> ===
+
+There should be an <code>EternalStructureAttribute</code> which allows the developer to promise that no serialisable members will ever be added or removed from the type, then as long as there's also no known surrogate for the object, it is stored as just a values vector and keys, types, and length are found by reflection.
