@@ -20,12 +20,16 @@ Duplicate references are stored like <code>int</code>s (with metadata to remembe
 
 <code>string</code> is stored in UTF-8 encoding, prefixed by <code>int</code> byte length.
 
+== Default Storage ==
+
+If the type uses default serialisation (no surrogate and doesn't implement <code>ISerializable</code>) then this is a lucky easy case.  The object is just each member of the returned array from <code>GetObjectData</code>, cultural-invariant alphabetised by their member names.
+
+The first instance is prefixed by an <code>int</code> equal to the maximum <code>VersionAdded</code> of <code>OptionalFieldAttribute</code>s on members returned by <code>GetSerializableMembers</code>.
+
 == <code>SerializationInfo</code> Processing ==
 
-<code>SerializationInfo</code> is stored as four vectors: keys, type presence, types, values.  At least the first three are interned so they only need to be stored once - this might be a waste of time for values.  Keys is the sorted array of string keys in the <code>SerializationInfo</code>.  Type presence is a bool array determining which of these keys has type information stored in the types array.  If no type is stored, then it should be taken from a member of the serialised object with a name equal to the key.  (It could be worth storing a couple top-level booleans to allow for an all-true or all-false bool array, and the type vector could also get its length from the key array in the case of the all-true array.)  The types vector is a Type array determining the type of each key's value.  The values vector is in the same order as the keys vector and is typed as described previously.
+<code>SerializationInfo</code> is stored as an array byref of string keys and types (which is sorted and interned to minimise duplication throughout the file) followed by the object corresponding to each key in the array.
 
-There might be more space savings for non-optional members of objects with no known surrogate - the key and type can probably be inferred in this situation, needs investigation.
+== <code>EternalStructureAttribute</code> ==
 
-=== <code>EternalStructureAttribute</code> ===
-
-There should be an <code>EternalStructureAttribute</code> which allows the developer to promise that no serialisable members will ever be added or removed from the type, then as long as there's also no known surrogate for the object, it is stored as just a values vector and keys, types, and length are found by reflection.
+The <code>EternalStructureAttribute</code> promises that no optional members will ever be added to the class.  Is there a mechanism for this already in the .NET standard?
