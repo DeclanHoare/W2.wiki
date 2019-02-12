@@ -22,9 +22,9 @@ Duplicate references are stored like <code>int</code>s (with metadata to remembe
 
 == Default Storage ==
 
-If the type uses default serialisation (no surrogate and doesn't implement <code>ISerializable</code>) then this is a lucky easy case.  The object is just each member of the returned array from <code>GetObjectData</code>, cultural-invariant alphabetised by their member names.
+If the type uses default serialisation (no surrogate and doesn't implement <code>ISerializable</code>) then this is a lucky easy case.  The object is likely just each member of the returned array from <code>GetObjectData</code>, cultural-invariant alphabetised by their member names.
 
-The first instance is prefixed by an <code>int</code> equal to the maximum <code>VersionAdded</code> of <code>OptionalFieldAttribute</code>s on members returned by <code>GetSerializableMembers</code>.
+The first instance is prefixed by an <code>int</code> equal to the maximum <code>VersionAdded</code> of <code>OptionalFieldAttribute</code>s on members returned by <code>GetSerializableMembers</code>.  If this doesn't equal 1, then all instances are prefixed by a byte length.
 
 == <code>SerializationInfo</code> Processing ==
 
