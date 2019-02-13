@@ -22,7 +22,7 @@ Duplicate references are stored like <code>int</code>s (with metadata to remembe
 
 == Default Storage ==
 
-If the type uses default serialisation (no surrogate and doesn't implement <code>ISerializable</code>) then this is a lucky easy case.  The object is likely just each member of the returned array from <code>GetObjectData</code>, sorted by <code>VersionAdded</code> then by their member names culturally-invariant alphabetised.
+If the type uses default serialisation (no surrogate and doesn't implement <code>ISerializable</code>),  the object is represented as each member of the returned array from <code>GetObjectData</code>, sorted by <code>VersionAdded</code> then by their member names culturally-invariant alphabetised.  Values for fields of non-sealed types are prefixed by a <code>bool</code> flag which marks instances of derived types.  If the flag is true, then it is followed by the <code>Type</code> reference for the type of the instance.
 
 The first instance is prefixed by an <code>int</code> equal to the maximum <code>VersionAdded</code> of <code>OptionalFieldAttribute</code>s on members returned by <code>GetSerializableMembers</code>.  If this doesn't equal 1, then all instances are prefixed by an <code>int</code> byte length.
 
